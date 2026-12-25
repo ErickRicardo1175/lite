@@ -203,9 +203,6 @@ public final class PrinterEngine {
 private void cleanupCooldowns(long now) {
         recentPlacements.entrySet().removeIf(entry -> entry.getValue() <= now);
     }
-            }
-        }
-    }
 
     private record SupportFace(BlockPos neighborPos, Direction clickSide, Vec3 hitVec) {}
 
