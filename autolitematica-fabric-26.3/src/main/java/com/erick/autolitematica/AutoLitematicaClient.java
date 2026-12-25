@@ -16,12 +16,15 @@ public class AutoLitematicaClient implements ClientModInitializer {
     private static KeyMapping toggleKey;
     private static KeyMapping cycleOrderKey;
     private static KeyMapping toggleBreakWrongKey;
+    private static KeyMapping toggleAutoMoveKey;
 
     private static boolean enabled = false;
     private static boolean breakWrongEnabled = false;
+    private static boolean autoMoveEnabled = false;
     private static BuildOrder buildOrder = BuildOrder.BOTTOM_UP;
 
     private final PrinterEngine printerEngine = new PrinterEngine();
+    private final AutoMover autoMover = new AutoMover();
 
     @Override
     public void onInitializeClient() {
@@ -46,6 +49,13 @@ public class AutoLitematicaClient implements ClientModInitializer {
             CATEGORY
         ));
 
+        toggleAutoMoveKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+            "key.autolitematica.toggle_auto_move",
+            InputConstants.Type.KEYBOARD,
+            InputConstants.KEY_M,
+            CATEGORY
+        ));
+
         PrinterHud.register();
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
@@ -54,6 +64,7 @@ public class AutoLitematicaClient implements ClientModInitializer {
                 if (!enabled) {
                     PrinterHud.clearMissingMaterial();
                     printerEngine.stopBreaking(mc);
+                    autoMover.stop(mc);
                 }
                 if (mc.player != null) {
                     mc.player.playSound(
@@ -85,8 +96,29 @@ public class AutoLitematicaClient implements ClientModInitializer {
                 }
             }
 
+            while (toggleAutoMoveKey.consumeClick()) {
+                autoMoveEnabled = !autoMoveEnabled;
+                if (!autoMoveEnabled) {
+                    autoMover.stop(mc);
+                }
+                if (mc.player != null) {
+                    mc.player.playSound(
+                        SoundEvents.UI_BUTTON_CLICK.value(),
+                        0.45F,
+                        autoMoveEnabled ? 1.4F : 0.6F
+                    );
+                }
+            }
+
             if (enabled) {
                 printerEngine.tick(mc, buildOrder, breakWrongEnabled);
+                if (autoMoveEnabled) {
+                    autoMover.tick(mc, breakWrongEnabled);
+                } else {
+                    autoMover.stop(mc);
+                }
+            } else {
+                autoMover.stop(mc);
             }
         });
     }
@@ -97,6 +129,10 @@ public class AutoLitematicaClient implements ClientModInitializer {
 
     public static boolean isBreakWrongEnabled() {
         return breakWrongEnabled;
+    }
+
+    public static boolean isAutoMoveEnabled() {
+        return autoMoveEnabled;
     }
 
     public static BuildOrder getBuildOrder() {
