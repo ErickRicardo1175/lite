@@ -15,8 +15,10 @@ public class AutoLitematicaClient implements ClientModInitializer {
 
     private static KeyMapping toggleKey;
     private static KeyMapping cycleOrderKey;
+    private static KeyMapping toggleBreakWrongKey;
 
     private static boolean enabled = false;
+    private static boolean breakWrongEnabled = false;
     private static BuildOrder buildOrder = BuildOrder.BOTTOM_UP;
 
     private final PrinterEngine printerEngine = new PrinterEngine();
@@ -37,6 +39,13 @@ public class AutoLitematicaClient implements ClientModInitializer {
             CATEGORY
         ));
 
+        toggleBreakWrongKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+            "key.autolitematica.toggle_break_wrong",
+            InputConstants.Type.KEYBOARD,
+            InputConstants.KEY_R,
+            CATEGORY
+        ));
+
         PrinterHud.register();
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
@@ -44,6 +53,7 @@ public class AutoLitematicaClient implements ClientModInitializer {
                 enabled = !enabled;
                 if (!enabled) {
                     PrinterHud.clearMissingMaterial();
+                    printerEngine.stopBreaking(mc);
                 }
                 if (mc.player != null) {
                     mc.player.playSound(
@@ -61,14 +71,32 @@ public class AutoLitematicaClient implements ClientModInitializer {
                 }
             }
 
+            while (toggleBreakWrongKey.consumeClick()) {
+                breakWrongEnabled = !breakWrongEnabled;
+                if (!breakWrongEnabled) {
+                    printerEngine.stopBreaking(mc);
+                }
+                if (mc.player != null) {
+                    mc.player.playSound(
+                        SoundEvents.UI_BUTTON_CLICK.value(),
+                        0.45F,
+                        breakWrongEnabled ? 1.3F : 0.7F
+                    );
+                }
+            }
+
             if (enabled) {
-                printerEngine.tick(mc, buildOrder);
+                printerEngine.tick(mc, buildOrder, breakWrongEnabled);
             }
         });
     }
 
     public static boolean isEnabled() {
         return enabled;
+    }
+
+    public static boolean isBreakWrongEnabled() {
+        return breakWrongEnabled;
     }
 
     public static BuildOrder getBuildOrder() {
