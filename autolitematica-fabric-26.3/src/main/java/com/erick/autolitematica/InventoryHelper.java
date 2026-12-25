@@ -7,18 +7,19 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
+import java.lang.reflect.Method;
+
 /**
  * Busca el bloque necesario en la hotbar o en el inventario principal
  * y lo mueve automáticamente a la mano sin depender de mods en el servidor.
  */
 public final class InventoryHelper {
 
+    private static Method swapClickMethod = null;
+    private static boolean swapMethodSearched = false;
+
     private InventoryHelper() {}
 
-    /**
-     * Asegura que el jugador tenga el ítem requerido en la mano principal.
-     * @return true si el ítem quedó listo en la mano, false si no hay en el inventario.
-     */
     public static boolean selectOrFetchItem(Minecraft mc, Item targetItem) {
         LocalPlayer player = mc.player;
         if (player == null || mc.gameMode == null) {
@@ -46,24 +47,49 @@ public final class InventoryHelper {
         for (int invSlot = 9; invSlot < 36; invSlot++) {
             ItemStack stack = inv.getItem(invSlot);
             if (!stack.isEmpty() && stack.is(targetItem)) {
-                // En el contenedor del jugador, los índices 9..35 coinciden directamente con inventoryMenu
-                mc.gameMode.handleInventoryMouseClick(
-                    player.inventoryMenu.containerId,
-                    invSlot,
-                    targetHotbarSlot,
-                    ContainerInput.SWAP,
-                    player
-                );
-                return true;
+                return swapInventorySlot(mc, player, invSlot, targetHotbarSlot);
             }
         }
 
         return false;
     }
 
-    /**
-     * Comprueba si el jugador posee al menos 1 unidad del ítem en cualquier espacio del inventario.
-     */
+    private static boolean swapInventorySlot(Minecraft mc, LocalPlayer player, int invSlot, int hotbarSlot) {
+        if (!swapMethodSearched) {
+            swapMethodSearched = true;
+            for (Method m : mc.gameMode.getClass().getMethods()) {
+                Class<?>[] params = m.getParameterTypes();
+                if (params.length == 5
+                    && params[0] == int.class
+                    && params[1] == int.class
+                    && params[2] == int.class
+                    && params[3] == ContainerInput.class
+                    && params[4].isAssignableFrom(LocalPlayer.class)) {
+                    swapClickMethod = m;
+                    break;
+                }
+            }
+        }
+
+        if (swapClickMethod == null) {
+            return false;
+        }
+
+        try {
+            swapClickMethod.invoke(
+                mc.gameMode,
+                player.inventoryMenu.containerId,
+                invSlot,
+                hotbarSlot,
+                ContainerInput.SWAP,
+                player
+            );
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static boolean hasItem(LocalPlayer player, Item targetItem) {
         Inventory inv = player.getInventory();
         for (int i = 0; i < 36; i++) {
