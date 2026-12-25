@@ -200,11 +200,9 @@ public final class PrinterEngine {
         return null;
     }
 
-    private void cleanupCooldowns(long now) {
-        Iterator> it = recentPlacements.entrySet().iterator();
-        while (it.hasNext()) {
-            if (it.next().getValue() <= now) {
-                it.remove();
+private void cleanupCooldowns(long now) {
+        recentPlacements.entrySet().removeIf(entry -> entry.getValue() <= now);
+    }
             }
         }
     }
