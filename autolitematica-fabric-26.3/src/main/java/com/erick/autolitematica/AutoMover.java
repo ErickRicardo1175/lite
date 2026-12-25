@@ -33,7 +33,7 @@ public final class AutoMover {
         }
     }
 
-    public void tick(Minecraft mc, boolean breakWrongEnabled) {
+    public void tick(Minecraft mc, boolean breakWrongBlockEnabled, boolean breakWrongStateEnabled) {
         LocalPlayer player = mc.player;
         ClientLevel world = mc.level;
         if (player == null || world == null || mc.options == null) {
@@ -47,7 +47,7 @@ public final class AutoMover {
             return;
         }
 
-        BlockPos target = findNextTarget(player, world, schematicWorld, breakWrongEnabled);
+        BlockPos target = findNextTarget(player, world, schematicWorld, breakWrongBlockEnabled, breakWrongStateEnabled);
         if (target == null) {
             stop(mc);
             return;
@@ -59,23 +59,19 @@ public final class AutoMover {
         double dz = targetCenter.z - playerPos.z;
         double distSq = player.getEyePosition().distanceToSqr(targetCenter);
 
-        // Si ya está dentro del alcance cómodo del constructor, se detiene para colocar bien
         if (distSq <= STOP_DISTANCE_SQ) {
             stop(mc);
             return;
         }
 
-        // Girar suavemente hacia el objetivo
         float desiredYaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
         float deltaYaw = Mth.wrapDegrees(desiredYaw - player.getYRot());
         float maxTurn = 12.0F;
         player.setYRot(player.getYRot() + Mth.clamp(deltaYaw, -maxTurn, maxTurn));
 
-        // Caminar hacia adelante solo si ya está mirando aproximadamente hacia el objetivo
         boolean aligned = Math.abs(deltaYaw) < 35.0F;
         mc.options.keyUp.setDown(aligned);
 
-        // Calcular el bloque que está justo delante del jugador
         double rad = Math.toRadians(player.getYRot());
         double lookX = -Math.sin(rad);
         double lookZ = Math.cos(rad);
@@ -84,13 +80,11 @@ public final class AutoMover {
         BlockPos frontHead = frontFeet.above();
         BlockPos frontBelow = frontFeet.below();
 
-        // Saltar automáticamente si hay un bloque de 1 de altura enfrente y espacio libre arriba
         boolean blockedAhead = !world.getBlockState(frontFeet).getCollisionShape(world, frontFeet).isEmpty();
         boolean spaceAbove = world.getBlockState(frontHead).getCollisionShape(world, frontHead).isEmpty();
         boolean shouldJump = aligned && blockedAhead && spaceAbove && player.onGround();
         mc.options.keyJump.setDown(shouldJump);
 
-        // Agacharse automáticamente (anti-caída) si hay vacío justo delante
         boolean dropAhead = world.getBlockState(frontBelow).getCollisionShape(world, frontBelow).isEmpty()
             && world.getBlockState(frontBelow.below()).getCollisionShape(world, frontBelow.below()).isEmpty();
         mc.options.keyShift.setDown(aligned && dropAhead && !shouldJump);
@@ -102,7 +96,8 @@ public final class AutoMover {
         LocalPlayer player,
         ClientLevel world,
         WorldSchematic schematicWorld,
-        boolean breakWrongEnabled
+        boolean breakWrongBlockEnabled,
+        boolean breakWrongStateEnabled
     ) {
         BlockPos origin = player.blockPosition();
         Vec3 eyePos = player.getEyePosition();
@@ -121,12 +116,16 @@ public final class AutoMover {
 
                     BlockState current = world.getBlockState(pos);
                     boolean needsPlace = current.canBeReplaced();
-                    boolean needsBreak = breakWrongEnabled
+                    boolean needsBreakWrong = breakWrongBlockEnabled
                         && !current.isAir()
                         && !current.canBeReplaced()
-                        && current.getBlock() != desired.getBlock();
+                        && PrinterEngine.isWrongBlock(current, desired);
+                    boolean needsBreakState = breakWrongStateEnabled
+                        && !current.isAir()
+                        && !current.canBeReplaced()
+                        && PrinterEngine.isWrongState(current, desired);
 
-                    if (!needsPlace && !needsBreak) {
+                    if (!needsPlace && !needsBreakWrong && !needsBreakState) {
                         continue;
                     }
 
