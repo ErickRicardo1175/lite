@@ -11,6 +11,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Util;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -27,19 +28,31 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Motor de auto-colocación optimizado para servidores SMP sin anticheat estricto.
+ * Motor de auto-colocación y limpieza de bloques incorrectos (rojos)
+ * con pausas de sincronización para servidores SMP.
  */
 public final class PrinterEngine {
 
     private static final double MAX_REACH = 4.5;
-    private static final long POSITION_COOLDOWN_MS = 300L;
+    private static final long PLACE_DELAY_MS = 180L;       // Velocidad controlada (~5 bloques/seg)
+    private static final long SWAP_DELAY_MS = 220L;        // Pausa tras cambiar de bloque en la mano
+    private static final long POSITION_COOLDOWN_MS = 450L; // Evita doble clic en la misma posición
     private static final long SOUND_COOLDOWN_MS = 3000L;
 
     private final Map<BlockPos, Long> recentPlacements = new HashMap<>();
     private Item lastAlertedItem = null;
     private long lastSoundMs = 0L;
+    private long nextActionAllowedMs = 0L;
+    private BlockPos currentBreakTarget = null;
 
-    public void tick(Minecraft mc, BuildOrder order) {
+    public void stopBreaking(Minecraft mc) {
+        if (currentBreakTarget != null && mc.gameMode != null) {
+            mc.gameMode.stopDestroyBlock();
+        }
+        currentBreakTarget = null;
+    }
+
+    public void tick(Minecraft mc, BuildOrder order, boolean breakWrongEnabled) {
         LocalPlayer player = mc.player;
         ClientLevel world = mc.level;
         if (player == null || world == null || mc.gameMode == null) {
@@ -57,6 +70,31 @@ public final class PrinterEngine {
         Vec3 eyePos = player.getEyePosition();
         BlockPos playerBlockPos = player.blockPosition();
         int radius = (int) Math.ceil(MAX_REACH);
+
+        // 1. Si está activo "Quitar Rojos", prioriza romper los bloques incorrectos dentro del alcance
+        if (breakWrongEnabled) {
+            BlockPos wrongPos = findNearestWrongBlock(world, schematicWorld, eyePos, playerBlockPos, radius);
+            if (wrongPos != null) {
+                BlockState wrongState = world.getBlockState(wrongPos);
+                if (selectBestTool(player, wrongState)) {
+                    nextActionAllowedMs = now + SWAP_DELAY_MS;
+                    return;
+                }
+                if (now < nextActionAllowedMs) {
+                    return;
+                }
+                currentBreakTarget = wrongPos;
+                mc.gameMode.continueDestroyBlock(wrongPos, Direction.UP);
+                return;
+            } else if (currentBreakTarget != null) {
+                stopBreaking(mc);
+            }
+        }
+
+        // Esperar pausa de velocidad o de sincronización tras cambio de ítem
+        if (now < nextActionAllowedMs) {
+            return;
+        }
 
         List<Candidate> candidates = new ArrayList<>();
         Item missingCandidate = null;
@@ -133,10 +171,11 @@ public final class PrinterEngine {
 
         Candidate candidate = candidates.getFirst();
 
-        // Si el bloque requerido NO está en la mano aún, solo cambiamos de slot en este tick
-        // y esperamos al siguiente tick para colocarlo (evita desincronización en servidores SMP).
+        // Si el bloque requerido NO está en la mano aún, lo seleccionamos y esperamos SWAP_DELAY_MS
         if (!player.getMainHandItem().is(candidate.item)) {
-            if (!InventoryHelper.selectOrFetchItem(mc, candidate.item)) {
+            if (InventoryHelper.selectOrFetchItem(mc, candidate.item)) {
+                nextActionAllowedMs = now + SWAP_DELAY_MS;
+            } else {
                 notifyMissing(player, candidate.item, now);
             }
             return;
@@ -152,9 +191,82 @@ public final class PrinterEngine {
         InteractionResult result = mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hitResult);
         if (result.consumesAction()) {
             recentPlacements.put(candidate.pos.immutable(), now + POSITION_COOLDOWN_MS);
+            nextActionAllowedMs = now + PLACE_DELAY_MS;
             PrinterHud.clearMissingMaterial();
             lastAlertedItem = null;
         }
+    }
+
+    private BlockPos findNearestWrongBlock(
+        ClientLevel world,
+        WorldSchematic schematicWorld,
+        Vec3 eyePos,
+        BlockPos playerBlockPos,
+        int radius
+    ) {
+        BlockPos bestPos = null;
+        double bestDistSq = Double.MAX_VALUE;
+
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dy = -radius; dy <= radius; dy++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    BlockPos pos = playerBlockPos.offset(dx, dy, dz);
+                    double distSq = eyePos.distanceToSqr(Vec3.atCenterOf(pos));
+                    if (distSq > MAX_REACH * MAX_REACH) {
+                        continue;
+                    }
+
+                    BlockState desiredState = schematicWorld.getBlockState(pos);
+                    if (desiredState.isAir()) {
+                        continue;
+                    }
+
+                    BlockState currentState = world.getBlockState(pos);
+                    if (currentState.isAir() || currentState.canBeReplaced()) {
+                        continue;
+                    }
+
+                    // Bloque marcado en rojo: el bloque en el mundo no es el mismo tipo que el esquema
+                    if (currentState.getBlock() != desiredState.getBlock()
+                        && currentState.getDestroySpeed(world, pos) >= 0.0F) {
+                        if (distSq < bestDistSq) {
+                            bestDistSq = distSq;
+                            bestPos = pos;
+                        }
+                    }
+                }
+            }
+        }
+        return bestPos;
+    }
+
+    /**
+     * Selecciona la mejor herramienta de la hotbar para romper el bloque incorrecto.
+     * @return true si cambió de slot (requiere pausa de sincronización).
+     */
+    private boolean selectBestTool(LocalPlayer player, BlockState state) {
+        Inventory inv = player.getInventory();
+        int currentSlot = inv.getSelectedSlot();
+        int bestSlot = currentSlot;
+        float bestSpeed = player.getMainHandItem().getDestroySpeed(state);
+
+        for (int slot = 0; slot < 9; slot++) {
+            ItemStack stack = inv.getItem(slot);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            float speed = stack.getDestroySpeed(state);
+            if (speed > bestSpeed) {
+                bestSpeed = speed;
+                bestSlot = slot;
+            }
+        }
+
+        if (bestSlot != currentSlot) {
+            inv.setSelectedSlot(bestSlot);
+            return true;
+        }
+        return false;
     }
 
     private void notifyMissing(LocalPlayer player, Item missingItem, long now) {
@@ -169,7 +281,6 @@ public final class PrinterEngine {
     }
 
     private SupportFace findSupportFace(ClientLevel world, BlockPos targetPos, BlockState desiredState) {
-        // Caso especial: faroles colgados necesitan apoyarse en el bloque de arriba
         if (desiredState.hasProperty(BlockStateProperties.HANGING)
             && desiredState.getValue(BlockStateProperties.HANGING)) {
             BlockPos above = targetPos.above();
@@ -181,7 +292,6 @@ public final class PrinterEngine {
             return null;
         }
 
-        // Caso especial: losas (TOP / BOTTOM)
         SlabType slabType = desiredState.hasProperty(BlockStateProperties.SLAB_TYPE)
             ? desiredState.getValue(BlockStateProperties.SLAB_TYPE)
             : null;
