@@ -27,7 +27,7 @@ dependencies {
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
     // Litematica 0.29.1 en tiempo de compilación (en el juego lo provee Prism Launcher)
-    compileOnly "maven.modrinth:litematica:${project.litematica_version}"
+    compileOnly fileTree(dir: '.', include: ['*.jar'])
 }
 
 processResources {
