@@ -53,9 +53,10 @@ public final class PrinterHud {
 
         // 1. Pill discreto de estado en la parte superior central
         if (enabled) {
-            String rojosText = AutoLitematicaClient.isBreakWrongEnabled() ? " | Quitar Rojos: ON" : "";
+            String rojosText = AutoLitematicaClient.isBreakWrongEnabled() ? " | Rojos: ON" : "";
+            String estadosText = AutoLitematicaClient.isBreakWrongStateEnabled() ? " | Estados: ON" : "";
             String moverText = AutoLitematicaClient.isAutoMoveEnabled() ? " | Auto-Mover: ON" : "";
-            String statusText = "AutoLitematica: ON  [" + AutoLitematicaClient.getBuildOrder().getLabel() + "]" + rojosText + moverText;
+            String statusText = "AutoLitematica: ON  [" + AutoLitematicaClient.getBuildOrder().getLabel() + "]" + rojosText + estadosText + moverText;
             int textWidth = font.width(statusText);
             int padX = 8;
             int boxW = textWidth + padX * 2;
