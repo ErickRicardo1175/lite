@@ -16,10 +16,12 @@ public class AutoLitematicaClient implements ClientModInitializer {
     private static KeyMapping toggleKey;
     private static KeyMapping cycleOrderKey;
     private static KeyMapping toggleBreakWrongKey;
+    private static KeyMapping toggleBreakWrongStateKey;
     private static KeyMapping toggleAutoMoveKey;
 
     private static boolean enabled = false;
     private static boolean breakWrongEnabled = false;
+    private static boolean breakWrongStateEnabled = false;
     private static boolean autoMoveEnabled = false;
     private static BuildOrder buildOrder = BuildOrder.BOTTOM_UP;
 
@@ -46,6 +48,13 @@ public class AutoLitematicaClient implements ClientModInitializer {
             "key.autolitematica.toggle_break_wrong",
             InputConstants.Type.KEYBOARD,
             InputConstants.KEY_R,
+            CATEGORY
+        ));
+
+        toggleBreakWrongStateKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+            "key.autolitematica.toggle_break_wrong_state",
+            InputConstants.Type.KEYBOARD,
+            InputConstants.KEY_G,
             CATEGORY
         ));
 
@@ -84,7 +93,7 @@ public class AutoLitematicaClient implements ClientModInitializer {
 
             while (toggleBreakWrongKey.consumeClick()) {
                 breakWrongEnabled = !breakWrongEnabled;
-                if (!breakWrongEnabled) {
+                if (!breakWrongEnabled && !breakWrongStateEnabled) {
                     printerEngine.stopBreaking(mc);
                 }
                 if (mc.player != null) {
@@ -92,6 +101,20 @@ public class AutoLitematicaClient implements ClientModInitializer {
                         SoundEvents.UI_BUTTON_CLICK.value(),
                         0.45F,
                         breakWrongEnabled ? 1.3F : 0.7F
+                    );
+                }
+            }
+
+            while (toggleBreakWrongStateKey.consumeClick()) {
+                breakWrongStateEnabled = !breakWrongStateEnabled;
+                if (!breakWrongEnabled && !breakWrongStateEnabled) {
+                    printerEngine.stopBreaking(mc);
+                }
+                if (mc.player != null) {
+                    mc.player.playSound(
+                        SoundEvents.UI_BUTTON_CLICK.value(),
+                        0.45F,
+                        breakWrongStateEnabled ? 1.35F : 0.65F
                     );
                 }
             }
@@ -111,9 +134,9 @@ public class AutoLitematicaClient implements ClientModInitializer {
             }
 
             if (enabled) {
-                printerEngine.tick(mc, buildOrder, breakWrongEnabled);
+                printerEngine.tick(mc, buildOrder, breakWrongEnabled, breakWrongStateEnabled);
                 if (autoMoveEnabled) {
-                    autoMover.tick(mc, breakWrongEnabled);
+                    autoMover.tick(mc, breakWrongEnabled, breakWrongStateEnabled);
                 } else {
                     autoMover.stop(mc);
                 }
@@ -129,6 +152,10 @@ public class AutoLitematicaClient implements ClientModInitializer {
 
     public static boolean isBreakWrongEnabled() {
         return breakWrongEnabled;
+    }
+
+    public static boolean isBreakWrongStateEnabled() {
+        return breakWrongStateEnabled;
     }
 
     public static boolean isAutoMoveEnabled() {
