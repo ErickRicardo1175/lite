@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "autolitematica",
+  "version": "${version}",
+  "name": "AutoLitematica Builder",
+  "description": "Auto-colocador (Printer) cliente para Litematica 0.29.1 en Minecraft 26.3. Compatible con servidores vanilla sin mods.",
+  "authors": [
+    "Erickmaster1069"
+  ],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.erick.autolitematica.AutoLitematicaClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": "*",
+    "litematica": ">=0.29.1"
+  }
+}

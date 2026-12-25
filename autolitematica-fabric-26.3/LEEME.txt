@@ -1,0 +1,28 @@
+AUTO-LITEMATICA BUILDER (Fabric 26.3 + Litematica 0.29.1)
+========================================================
+
+CONTROLES EN EL JUEGO (configurables en Opciones -> Controles):
+- Tecla P : Activar / Pausar la auto-construccion.
+- Tecla K : Cambiar el orden de colocacion:
+            1) Abajo -> Arriba (por defecto, ideal para puentes/edificios)
+            2) Arriba -> Abajo
+            3) Mas cercano
+
+FUNCIONES:
+- 100% cliente: funciona en servidores SMP vanilla sin mods.
+- Mueve bloques automaticamente desde el inventario principal a la hotbar.
+- Aviso discreto en pantalla (HUD) cuando falta un material, SIN escribir nada en el chat.
+- Respeta el filtro de capas activo de Litematica.
+
+COMO OBTENER EL ARCHIVO .JAR PARA PRISM LAUNCHER:
+
+OPCION 1 (Mas facil, sin instalar nada en tu PC - usando GitHub):
+1. Crea un repositorio nuevo (puede ser privado) en github.com.
+2. Sube todos los archivos de este ZIP (incluyendo la carpeta .github).
+3. Ve a la pestana "Actions" de tu repositorio -> espera 1-2 minutos a que termine "Compilar AutoLitematica (.jar)".
+4. Descarga el artefacto "autolitematica-fabric-26.3-jar", descomprimelo y arrastra el .jar a la pestana "Mods" de tu instancia en Prism Launcher.
+
+OPCION 2 (En tu PC con Java 25 y Gradle 9.9.2):
+1. Descomprime este ZIP.
+2. Ejecuta compilar.bat (o ejecuta "gradle build" en la consola).
+3. El .jar generado estara en build/libs/ -> arrastralo a Prism Launcher.
