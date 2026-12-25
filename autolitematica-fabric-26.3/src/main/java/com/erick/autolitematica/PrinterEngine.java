@@ -8,6 +8,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.Mth;
 import net.minecraft.util.Util;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -17,6 +18,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -28,15 +30,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Motor de auto-colocación y limpieza de bloques incorrectos (rojos)
- * con pausas de sincronización para servidores SMP.
+ * Motor de auto-colocación y limpieza separada de bloques rojos y estados incorrectos.
  */
 public final class PrinterEngine {
 
     private static final double MAX_REACH = 4.5;
-    private static final long PLACE_DELAY_MS = 180L;       // Velocidad controlada (~5 bloques/seg)
-    private static final long SWAP_DELAY_MS = 220L;        // Pausa tras cambiar de bloque en la mano
-    private static final long POSITION_COOLDOWN_MS = 450L; // Evita doble clic en la misma posición
+    private static final long PLACE_DELAY_MS = 180L;
+    private static final long SWAP_DELAY_MS = 220L;
+    private static final long ROTATE_DELAY_MS = 120L;
+    private static final long POSITION_COOLDOWN_MS = 450L;
     private static final long SOUND_COOLDOWN_MS = 3000L;
 
     private final Map<BlockPos, Long> recentPlacements = new HashMap<>();
@@ -52,7 +54,12 @@ public final class PrinterEngine {
         currentBreakTarget = null;
     }
 
-    public void tick(Minecraft mc, BuildOrder order, boolean breakWrongEnabled) {
+    public void tick(
+        Minecraft mc,
+        BuildOrder order,
+        boolean breakWrongBlockEnabled,
+        boolean breakWrongStateEnabled
+    ) {
         LocalPlayer player = mc.player;
         ClientLevel world = mc.level;
         if (player == null || world == null || mc.gameMode == null) {
@@ -71,9 +78,12 @@ public final class PrinterEngine {
         BlockPos playerBlockPos = player.blockPosition();
         int radius = (int) Math.ceil(MAX_REACH);
 
-        // 1. Si está activo "Quitar Rojos", prioriza romper los bloques incorrectos dentro del alcance
-        if (breakWrongEnabled) {
-            BlockPos wrongPos = findNearestWrongBlock(world, schematicWorld, eyePos, playerBlockPos, radius);
+        // 1. Limpieza de bloques rojos y/o estados incorrectos según las opciones activas
+        if (breakWrongBlockEnabled || breakWrongStateEnabled) {
+            BlockPos wrongPos = findNearestWrongBlock(
+                world, schematicWorld, eyePos, playerBlockPos, radius,
+                breakWrongBlockEnabled, breakWrongStateEnabled
+            );
             if (wrongPos != null) {
                 BlockState wrongState = world.getBlockState(wrongPos);
                 if (selectBestTool(player, wrongState)) {
@@ -91,7 +101,6 @@ public final class PrinterEngine {
             }
         }
 
-        // Esperar pausa de velocidad o de sincronización tras cambio de ítem
         if (now < nextActionAllowedMs) {
             return;
         }
@@ -148,7 +157,7 @@ public final class PrinterEngine {
                     }
 
                     double distSq = eyePos.distanceToSqr(Vec3.atCenterOf(pos));
-                    candidates.add(new Candidate(pos, requiredItem, support, distSq));
+                    candidates.add(new Candidate(pos, desiredState, requiredItem, support, distSq));
                 }
             }
         }
@@ -171,7 +180,6 @@ public final class PrinterEngine {
 
         Candidate candidate = candidates.getFirst();
 
-        // Si el bloque requerido NO está en la mano aún, lo seleccionamos y esperamos SWAP_DELAY_MS
         if (!player.getMainHandItem().is(candidate.item)) {
             if (InventoryHelper.selectOrFetchItem(mc, candidate.item)) {
                 nextActionAllowedMs = now + SWAP_DELAY_MS;
@@ -179,6 +187,16 @@ public final class PrinterEngine {
                 notifyMissing(player, candidate.item, now);
             }
             return;
+        }
+
+        if (candidate.desiredState.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
+            Direction requiredFacing = candidate.desiredState.getValue(BlockStateProperties.HORIZONTAL_FACING);
+            float targetYaw = directionToYaw(requiredFacing);
+            if (Math.abs(Mth.wrapDegrees(player.getYRot() - targetYaw)) > 20.0F) {
+                player.setYRot(targetYaw);
+                nextActionAllowedMs = now + ROTATE_DELAY_MS;
+                return;
+            }
         }
 
         BlockHitResult hitResult = new BlockHitResult(
@@ -197,12 +215,71 @@ public final class PrinterEngine {
         }
     }
 
+    private float directionToYaw(Direction dir) {
+        return switch (dir) {
+            case SOUTH -> 0.0F;
+            case WEST -> 90.0F;
+            case NORTH -> 180.0F;
+            case EAST -> -90.0F;
+            default -> 0.0F;
+        };
+    }
+
+    public static boolean isWrongBlock(BlockState current, BlockState desired) {
+        return current.getBlock() != desired.getBlock();
+    }
+
+    public static boolean isWrongState(BlockState current, BlockState desired) {
+        if (current.getBlock() != desired.getBlock()) {
+            return false;
+        }
+        if (desired.hasProperty(BlockStateProperties.HORIZONTAL_FACING)
+            && current.hasProperty(BlockStateProperties.HORIZONTAL_FACING)
+            && current.getValue(BlockStateProperties.HORIZONTAL_FACING)
+                != desired.getValue(BlockStateProperties.HORIZONTAL_FACING)) {
+            return true;
+        }
+        if (desired.hasProperty(BlockStateProperties.FACING)
+            && current.hasProperty(BlockStateProperties.FACING)
+            && current.getValue(BlockStateProperties.FACING)
+                != desired.getValue(BlockStateProperties.FACING)) {
+            return true;
+        }
+        if (desired.hasProperty(BlockStateProperties.HALF)
+            && current.hasProperty(BlockStateProperties.HALF)
+            && current.getValue(BlockStateProperties.HALF)
+                != desired.getValue(BlockStateProperties.HALF)) {
+            return true;
+        }
+        if (desired.hasProperty(BlockStateProperties.SLAB_TYPE)
+            && current.hasProperty(BlockStateProperties.SLAB_TYPE)
+            && current.getValue(BlockStateProperties.SLAB_TYPE)
+                != desired.getValue(BlockStateProperties.SLAB_TYPE)) {
+            return true;
+        }
+        if (desired.hasProperty(BlockStateProperties.HANGING)
+            && current.hasProperty(BlockStateProperties.HANGING)
+            && current.getValue(BlockStateProperties.HANGING)
+                != desired.getValue(BlockStateProperties.HANGING)) {
+            return true;
+        }
+        if (desired.hasProperty(BlockStateProperties.AXIS)
+            && current.hasProperty(BlockStateProperties.AXIS)
+            && current.getValue(BlockStateProperties.AXIS)
+                != desired.getValue(BlockStateProperties.AXIS)) {
+            return true;
+        }
+        return false;
+    }
+
     private BlockPos findNearestWrongBlock(
         ClientLevel world,
         WorldSchematic schematicWorld,
         Vec3 eyePos,
         BlockPos playerBlockPos,
-        int radius
+        int radius,
+        boolean breakWrongBlockEnabled,
+        boolean breakWrongStateEnabled
     ) {
         BlockPos bestPos = null;
         double bestDistSq = Double.MAX_VALUE;
@@ -226,8 +303,10 @@ public final class PrinterEngine {
                         continue;
                     }
 
-                    // Bloque marcado en rojo: el bloque en el mundo no es el mismo tipo que el esquema
-                    if (currentState.getBlock() != desiredState.getBlock()
+                    boolean matchWrongBlock = breakWrongBlockEnabled && isWrongBlock(currentState, desiredState);
+                    boolean matchWrongState = breakWrongStateEnabled && isWrongState(currentState, desiredState);
+
+                    if ((matchWrongBlock || matchWrongState)
                         && currentState.getDestroySpeed(world, pos) >= 0.0F) {
                         if (distSq < bestDistSq) {
                             bestDistSq = distSq;
@@ -240,10 +319,6 @@ public final class PrinterEngine {
         return bestPos;
     }
 
-    /**
-     * Selecciona la mejor herramienta de la hotbar para romper el bloque incorrecto.
-     * @return true si cambió de slot (requiere pausa de sincronización).
-     */
     private boolean selectBestTool(LocalPlayer player, BlockState state) {
         Inventory inv = player.getInventory();
         int currentSlot = inv.getSelectedSlot();
@@ -296,11 +371,24 @@ public final class PrinterEngine {
             ? desiredState.getValue(BlockStateProperties.SLAB_TYPE)
             : null;
 
-        Direction[] priority = {
-            Direction.DOWN,
-            Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST,
-            Direction.UP
-        };
+        Half half = desiredState.hasProperty(BlockStateProperties.HALF)
+            ? desiredState.getValue(BlockStateProperties.HALF)
+            : null;
+
+        boolean needsTop = (slabType == SlabType.TOP) || (half == Half.TOP);
+        boolean needsBottom = (slabType == SlabType.BOTTOM) || (half == Half.BOTTOM);
+
+        Direction[] priority = needsTop
+            ? new Direction[]{
+                Direction.UP,
+                Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST,
+                Direction.DOWN
+            }
+            : new Direction[]{
+                Direction.DOWN,
+                Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST,
+                Direction.UP
+            };
 
         for (Direction offsetDir : priority) {
             BlockPos neighbor = targetPos.relative(offsetDir);
@@ -308,18 +396,18 @@ public final class PrinterEngine {
             if (!neighborState.isAir() && !neighborState.canBeReplaced()) {
                 Direction clickSide = offsetDir.getOpposite();
 
-                if (slabType == SlabType.TOP && clickSide == Direction.UP) {
+                if (needsTop && clickSide == Direction.UP) {
                     continue;
                 }
-                if (slabType == SlabType.BOTTOM && clickSide == Direction.DOWN) {
+                if (needsBottom && clickSide == Direction.DOWN) {
                     continue;
                 }
 
                 double yOffset = clickSide.getStepY() * 0.5;
                 if (clickSide.getAxis().isHorizontal()) {
-                    if (slabType == SlabType.TOP) {
+                    if (needsTop) {
                         yOffset = 0.25;
-                    } else if (slabType == SlabType.BOTTOM) {
+                    } else if (needsBottom) {
                         yOffset = -0.25;
                     }
                 }
@@ -341,5 +429,5 @@ public final class PrinterEngine {
 
     private record SupportFace(BlockPos neighborPos, Direction clickSide, Vec3 hitVec) {}
 
-    private record Candidate(BlockPos pos, Item item, SupportFace support, double distSq) {}
+    private record Candidate(BlockPos pos, BlockState desiredState, Item item, SupportFace support, double distSq) {}
 }
