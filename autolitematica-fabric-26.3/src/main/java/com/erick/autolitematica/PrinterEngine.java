@@ -1,6 +1,5 @@
 package com.erick.autolitematica;
 
-import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.world.SchematicWorldHandler;
 import fi.dy.masa.litematica.world.WorldSchematic;
 import net.minecraft.client.Minecraft;
@@ -13,6 +12,7 @@ import net.minecraft.util.Util;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -44,7 +44,7 @@ public final class PrinterEngine {
     public void tick(Minecraft mc, BuildOrder order) {
         LocalPlayer player = mc.player;
         ClientLevel world = mc.level;
-        if (player == null || world == null || mc.gameMode == null || mc.screen != null) {
+        if (player == null || world == null || mc.gameMode == null) {
             return;
         }
 
@@ -70,11 +70,6 @@ public final class PrinterEngine {
 
                     // Respetar el alcance real del jugador
                     if (eyePos.distanceToSqr(Vec3.atCenterOf(pos)) > MAX_REACH * MAX_REACH) {
-                        continue;
-                    }
-
-                    // Respetar el filtro de capas activo de Litematica
-                    if (!DataManager.getRenderLayerRange().isPositionWithinRange(pos)) {
                         continue;
                     }
 
@@ -163,7 +158,6 @@ public final class PrinterEngine {
 
             InteractionResult result = mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hitResult);
             if (result.consumesAction()) {
-                player.swing(InteractionHand.MAIN_HAND);
                 recentPlacements.put(candidate.pos.immutable(), now + POSITION_COOLDOWN_MS);
                 PrinterHud.clearMissingMaterial();
                 lastAlertedItem = null;
@@ -173,7 +167,7 @@ public final class PrinterEngine {
     }
 
     private void notifyMissing(LocalPlayer player, Item missingItem, long now) {
-        String name = missingItem.getName().getString();
+        String name = missingItem.getName(new ItemStack(missingItem)).getString();
         PrinterHud.showMissingMaterial(name);
 
         if (missingItem != lastAlertedItem || (now - lastSoundMs) >= SOUND_COOLDOWN_MS) {
@@ -184,7 +178,6 @@ public final class PrinterEngine {
     }
 
     private SupportFace findSupportFace(ClientLevel world, BlockPos targetPos) {
-        // Priorizar apoyar desde abajo (Direction.DOWN) para construir suelo/pilares de forma natural
         Direction[] priority = {
             Direction.DOWN,
             Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST,
@@ -208,7 +201,7 @@ public final class PrinterEngine {
     }
 
     private void cleanupCooldowns(long now) {
-        Iterator<Map.Entry<BlockPos, Long>> it = recentPlacements.entrySet().iterator();
+        Iterator> it = recentPlacements.entrySet().iterator();
         while (it.hasNext()) {
             if (it.next().getValue() <= now) {
                 it.remove();
