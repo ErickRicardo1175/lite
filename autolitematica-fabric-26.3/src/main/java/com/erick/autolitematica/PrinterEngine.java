@@ -15,26 +15,24 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
 /**
  * Motor de auto-colocación optimizado para servidores SMP sin anticheat estricto.
- * Lee el esquema cargado en Litematica 0.29.1, prioriza el orden elegido y coloca
- * bloques válidos contra caras de apoyo reales dentro del alcance del jugador.
  */
 public final class PrinterEngine {
 
     private static final double MAX_REACH = 4.5;
-    private static final int MAX_PLACEMENTS_PER_TICK = 2;
-    private static final long POSITION_COOLDOWN_MS = 250L;
+    private static final long POSITION_COOLDOWN_MS = 300L;
     private static final long SOUND_COOLDOWN_MS = 3000L;
 
     private final Map<BlockPos, Long> recentPlacements = new HashMap<>();
@@ -68,12 +66,10 @@ public final class PrinterEngine {
                 for (int dz = -radius; dz <= radius; dz++) {
                     BlockPos pos = playerBlockPos.offset(dx, dy, dz);
 
-                    // Respetar el alcance real del jugador
                     if (eyePos.distanceToSqr(Vec3.atCenterOf(pos)) > MAX_REACH * MAX_REACH) {
                         continue;
                     }
 
-                    // Evitar repetir la misma posición mientras el servidor confirma el paquete
                     if (recentPlacements.containsKey(pos)) {
                         continue;
                     }
@@ -88,7 +84,6 @@ public final class PrinterEngine {
                         continue;
                     }
 
-                    // Evitar colocarse un bloque sólido encima del propio cuerpo del jugador
                     if (!desiredState.getCollisionShape(world, pos).isEmpty()
                         && player.getBoundingBox().intersects(
                             pos.getX(), pos.getY(), pos.getZ(),
@@ -97,8 +92,7 @@ public final class PrinterEngine {
                         continue;
                     }
 
-                    // Buscar un bloque vecino real sobre el que apoyarse (100% compatible con vanilla)
-                    SupportFace support = findSupportFace(world, pos);
+                    SupportFace support = findSupportFace(world, pos, desiredState);
                     if (support == null) {
                         continue;
                     }
@@ -128,7 +122,6 @@ public final class PrinterEngine {
             return;
         }
 
-        // Ordenar candidatos según el modo seleccionado
         Comparator<Candidate> comparator = switch (order) {
             case BOTTOM_UP -> Comparator.comparingInt((Candidate c) -> c.pos.getY())
                 .thenComparingDouble(c -> c.distSq);
@@ -138,31 +131,29 @@ public final class PrinterEngine {
         };
         candidates.sort(comparator);
 
-        int placed = 0;
-        for (Candidate candidate : candidates) {
-            if (placed >= MAX_PLACEMENTS_PER_TICK) {
-                break;
-            }
+        Candidate candidate = candidates.getFirst();
 
+        // Si el bloque requerido NO está en la mano aún, solo cambiamos de slot en este tick
+        // y esperamos al siguiente tick para colocarlo (evita desincronización en servidores SMP).
+        if (!player.getMainHandItem().is(candidate.item)) {
             if (!InventoryHelper.selectOrFetchItem(mc, candidate.item)) {
                 notifyMissing(player, candidate.item, now);
-                continue;
             }
+            return;
+        }
 
-            BlockHitResult hitResult = new BlockHitResult(
-                candidate.support.hitVec,
-                candidate.support.clickSide,
-                candidate.support.neighborPos,
-                false
-            );
+        BlockHitResult hitResult = new BlockHitResult(
+            candidate.support.hitVec,
+            candidate.support.clickSide,
+            candidate.support.neighborPos,
+            false
+        );
 
-            InteractionResult result = mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hitResult);
-            if (result.consumesAction()) {
-                recentPlacements.put(candidate.pos.immutable(), now + POSITION_COOLDOWN_MS);
-                PrinterHud.clearMissingMaterial();
-                lastAlertedItem = null;
-                placed++;
-            }
+        InteractionResult result = mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hitResult);
+        if (result.consumesAction()) {
+            recentPlacements.put(candidate.pos.immutable(), now + POSITION_COOLDOWN_MS);
+            PrinterHud.clearMissingMaterial();
+            lastAlertedItem = null;
         }
     }
 
@@ -177,7 +168,24 @@ public final class PrinterEngine {
         }
     }
 
-    private SupportFace findSupportFace(ClientLevel world, BlockPos targetPos) {
+    private SupportFace findSupportFace(ClientLevel world, BlockPos targetPos, BlockState desiredState) {
+        // Caso especial: faroles colgados necesitan apoyarse en el bloque de arriba
+        if (desiredState.hasProperty(BlockStateProperties.HANGING)
+            && desiredState.getValue(BlockStateProperties.HANGING)) {
+            BlockPos above = targetPos.above();
+            BlockState aboveState = world.getBlockState(above);
+            if (!aboveState.isAir() && !aboveState.canBeReplaced()) {
+                Vec3 hitVec = Vec3.atCenterOf(above).add(0.0, -0.5, 0.0);
+                return new SupportFace(above, Direction.DOWN, hitVec);
+            }
+            return null;
+        }
+
+        // Caso especial: losas (TOP / BOTTOM)
+        SlabType slabType = desiredState.hasProperty(BlockStateProperties.SLAB_TYPE)
+            ? desiredState.getValue(BlockStateProperties.SLAB_TYPE)
+            : null;
+
         Direction[] priority = {
             Direction.DOWN,
             Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST,
@@ -189,9 +197,26 @@ public final class PrinterEngine {
             BlockState neighborState = world.getBlockState(neighbor);
             if (!neighborState.isAir() && !neighborState.canBeReplaced()) {
                 Direction clickSide = offsetDir.getOpposite();
+
+                if (slabType == SlabType.TOP && clickSide == Direction.UP) {
+                    continue;
+                }
+                if (slabType == SlabType.BOTTOM && clickSide == Direction.DOWN) {
+                    continue;
+                }
+
+                double yOffset = clickSide.getStepY() * 0.5;
+                if (clickSide.getAxis().isHorizontal()) {
+                    if (slabType == SlabType.TOP) {
+                        yOffset = 0.25;
+                    } else if (slabType == SlabType.BOTTOM) {
+                        yOffset = -0.25;
+                    }
+                }
+
                 Vec3 hitVec = Vec3.atCenterOf(neighbor).add(
                     clickSide.getStepX() * 0.5,
-                    clickSide.getStepY() * 0.5,
+                    yOffset,
                     clickSide.getStepZ() * 0.5
                 );
                 return new SupportFace(neighbor, clickSide, hitVec);
@@ -200,7 +225,7 @@ public final class PrinterEngine {
         return null;
     }
 
-private void cleanupCooldowns(long now) {
+    private void cleanupCooldowns(long now) {
         recentPlacements.entrySet().removeIf(entry -> entry.getValue() <= now);
     }
 
