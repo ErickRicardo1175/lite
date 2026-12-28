@@ -30,21 +30,24 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Motor de auto-colocación y limpieza separada de bloques rojos y estados incorrectos.
+ * Motor de auto-colocación con modo capa por capa, limpieza de rojos y estados incorrectos.
  */
 public final class PrinterEngine {
 
     private static final double MAX_REACH = 4.5;
+    private static final int LAYER_SCAN_RADIUS_XZ = 16;
     private static final long PLACE_DELAY_MS = 180L;
     private static final long SWAP_DELAY_MS = 220L;
     private static final long ROTATE_DELAY_MS = 120L;
     private static final long POSITION_COOLDOWN_MS = 450L;
     private static final long SOUND_COOLDOWN_MS = 3000L;
+    private static final long LAYER_CHECK_INTERVAL_MS = 1000L;
 
     private final Map<BlockPos, Long> recentPlacements = new HashMap<>();
     private Item lastAlertedItem = null;
     private long lastSoundMs = 0L;
     private long nextActionAllowedMs = 0L;
+    private long nextLayerCheckMs = 0L;
     private BlockPos currentBreakTarget = null;
 
     public void stopBreaking(Minecraft mc) {
@@ -54,11 +57,54 @@ public final class PrinterEngine {
         currentBreakTarget = null;
     }
 
+    /**
+     * Detecta la capa Y más baja con bloques pendientes cerca del jugador al activar el modo capa por capa.
+     */
+    public int detectStartingLayer(Minecraft mc) {
+        LocalPlayer player = mc.player;
+        ClientLevel world = mc.level;
+        if (player == null || world == null) {
+            return 0;
+        }
+
+        WorldSchematic schematicWorld = SchematicWorldHandler.getSchematicWorld();
+        if (schematicWorld == null) {
+            return player.blockPosition().getY();
+        }
+
+        BlockPos origin = player.blockPosition();
+        Integer lowestY = null;
+
+        for (int dx = -LAYER_SCAN_RADIUS_XZ; dx <= LAYER_SCAN_RADIUS_XZ; dx++) {
+            for (int dy = -8; dy <= 8; dy++) {
+                for (int dz = -LAYER_SCAN_RADIUS_XZ; dz <= LAYER_SCAN_RADIUS_XZ; dz++) {
+                    BlockPos pos = origin.offset(dx, dy, dz);
+                    BlockState desired = schematicWorld.getBlockState(pos);
+                    if (desired.isAir()) {
+                        continue;
+                    }
+                    BlockState current = world.getBlockState(pos);
+                    boolean pending = current.canBeReplaced()
+                        || isWrongBlock(current, desired)
+                        || isWrongState(current, desired);
+
+                    if (pending && (lowestY == null || pos.getY() < lowestY)) {
+                        lowestY = pos.getY();
+                    }
+                }
+            }
+        }
+
+        return lowestY != null ? lowestY : origin.getY();
+    }
+
     public void tick(
         Minecraft mc,
         BuildOrder order,
         boolean breakWrongBlockEnabled,
-        boolean breakWrongStateEnabled
+        boolean breakWrongStateEnabled,
+        boolean layerModeEnabled,
+        int targetLayerY
     ) {
         LocalPlayer player = mc.player;
         ClientLevel world = mc.level;
@@ -82,7 +128,8 @@ public final class PrinterEngine {
         if (breakWrongBlockEnabled || breakWrongStateEnabled) {
             BlockPos wrongPos = findNearestWrongBlock(
                 world, schematicWorld, eyePos, playerBlockPos, radius,
-                breakWrongBlockEnabled, breakWrongStateEnabled
+                breakWrongBlockEnabled, breakWrongStateEnabled,
+                layerModeEnabled, targetLayerY
             );
             if (wrongPos != null) {
                 BlockState wrongState = world.getBlockState(wrongPos);
@@ -112,6 +159,10 @@ public final class PrinterEngine {
             for (int dy = -radius; dy <= radius; dy++) {
                 for (int dz = -radius; dz <= radius; dz++) {
                     BlockPos pos = playerBlockPos.offset(dx, dy, dz);
+
+                    if (layerModeEnabled && pos.getY() != targetLayerY) {
+                        continue;
+                    }
 
                     if (eyePos.distanceToSqr(Vec3.atCenterOf(pos)) > MAX_REACH * MAX_REACH) {
                         continue;
@@ -165,6 +216,19 @@ public final class PrinterEngine {
         if (candidates.isEmpty()) {
             if (missingCandidate != null) {
                 notifyMissing(player, missingCandidate, now);
+            } else if (layerModeEnabled && now >= nextLayerCheckMs) {
+                nextLayerCheckMs = now + LAYER_CHECK_INTERVAL_MS;
+                boolean currentDone = !hasPendingInLayer(
+                    world, schematicWorld, playerBlockPos, targetLayerY,
+                    breakWrongBlockEnabled, breakWrongStateEnabled
+                );
+                boolean nextHasWork = hasPendingInLayer(
+                    world, schematicWorld, playerBlockPos, targetLayerY + 1,
+                    breakWrongBlockEnabled, breakWrongStateEnabled
+                );
+                if (currentDone && nextHasWork) {
+                    AutoLitematicaClient.advanceLayer(mc);
+                }
             }
             return;
         }
@@ -213,6 +277,36 @@ public final class PrinterEngine {
             PrinterHud.clearMissingMaterial();
             lastAlertedItem = null;
         }
+    }
+
+    private boolean hasPendingInLayer(
+        ClientLevel world,
+        WorldSchematic schematicWorld,
+        BlockPos origin,
+        int layerY,
+        boolean breakWrongBlockEnabled,
+        boolean breakWrongStateEnabled
+    ) {
+        for (int dx = -LAYER_SCAN_RADIUS_XZ; dx <= LAYER_SCAN_RADIUS_XZ; dx++) {
+            for (int dz = -LAYER_SCAN_RADIUS_XZ; dz <= LAYER_SCAN_RADIUS_XZ; dz++) {
+                BlockPos pos = new BlockPos(origin.getX() + dx, layerY, origin.getZ() + dz);
+                BlockState desired = schematicWorld.getBlockState(pos);
+                if (desired.isAir()) {
+                    continue;
+                }
+                BlockState current = world.getBlockState(pos);
+                if (current.canBeReplaced()) {
+                    return true;
+                }
+                if (breakWrongBlockEnabled && isWrongBlock(current, desired)) {
+                    return true;
+                }
+                if (breakWrongStateEnabled && isWrongState(current, desired)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private float directionToYaw(Direction dir) {
@@ -279,7 +373,9 @@ public final class PrinterEngine {
         BlockPos playerBlockPos,
         int radius,
         boolean breakWrongBlockEnabled,
-        boolean breakWrongStateEnabled
+        boolean breakWrongStateEnabled,
+        boolean layerModeEnabled,
+        int targetLayerY
     ) {
         BlockPos bestPos = null;
         double bestDistSq = Double.MAX_VALUE;
@@ -288,6 +384,10 @@ public final class PrinterEngine {
             for (int dy = -radius; dy <= radius; dy++) {
                 for (int dz = -radius; dz <= radius; dz++) {
                     BlockPos pos = playerBlockPos.offset(dx, dy, dz);
+                    if (layerModeEnabled && pos.getY() != targetLayerY) {
+                        continue;
+                    }
+
                     double distSq = eyePos.distanceToSqr(Vec3.atCenterOf(pos));
                     if (distSq > MAX_REACH * MAX_REACH) {
                         continue;
