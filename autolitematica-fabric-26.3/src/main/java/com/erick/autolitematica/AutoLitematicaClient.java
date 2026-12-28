@@ -5,6 +5,7 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 
@@ -18,11 +19,16 @@ public class AutoLitematicaClient implements ClientModInitializer {
     private static KeyMapping toggleBreakWrongKey;
     private static KeyMapping toggleBreakWrongStateKey;
     private static KeyMapping toggleAutoMoveKey;
+    private static KeyMapping toggleLayerModeKey;
+    private static KeyMapping layerUpKey;
+    private static KeyMapping layerDownKey;
 
     private static boolean enabled = false;
     private static boolean breakWrongEnabled = false;
     private static boolean breakWrongStateEnabled = false;
     private static boolean autoMoveEnabled = false;
+    private static boolean layerModeEnabled = false;
+    private static int targetLayerY = 0;
     private static BuildOrder buildOrder = BuildOrder.BOTTOM_UP;
 
     private final PrinterEngine printerEngine = new PrinterEngine();
@@ -62,6 +68,27 @@ public class AutoLitematicaClient implements ClientModInitializer {
             "key.autolitematica.toggle_auto_move",
             InputConstants.Type.KEYBOARD,
             InputConstants.KEY_M,
+            CATEGORY
+        ));
+
+        toggleLayerModeKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+            "key.autolitematica.toggle_layer_mode",
+            InputConstants.Type.KEYBOARD,
+            InputConstants.KEY_L,
+            CATEGORY
+        ));
+
+        layerUpKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+            "key.autolitematica.layer_up",
+            InputConstants.Type.KEYBOARD,
+            InputConstants.KEY_U,
+            CATEGORY
+        ));
+
+        layerDownKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+            "key.autolitematica.layer_down",
+            InputConstants.Type.KEYBOARD,
+            InputConstants.KEY_J,
             CATEGORY
         ));
 
@@ -133,10 +160,55 @@ public class AutoLitematicaClient implements ClientModInitializer {
                 }
             }
 
+            while (toggleLayerModeKey.consumeClick()) {
+                layerModeEnabled = !layerModeEnabled;
+                if (layerModeEnabled) {
+                    targetLayerY = printerEngine.detectStartingLayer(mc);
+                }
+                if (mc.player != null) {
+                    mc.player.playSound(
+                        SoundEvents.UI_BUTTON_CLICK.value(),
+                        0.45F,
+                        layerModeEnabled ? 1.45F : 0.65F
+                    );
+                }
+            }
+
+            while (layerUpKey.consumeClick()) {
+                if (layerModeEnabled) {
+                    targetLayerY++;
+                    if (mc.player != null) {
+                        mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.4F, 1.3F);
+                    }
+                }
+            }
+
+            while (layerDownKey.consumeClick()) {
+                if (layerModeEnabled) {
+                    targetLayerY--;
+                    if (mc.player != null) {
+                        mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.4F, 0.85F);
+                    }
+                }
+            }
+
             if (enabled) {
-                printerEngine.tick(mc, buildOrder, breakWrongEnabled, breakWrongStateEnabled);
+                printerEngine.tick(
+                    mc,
+                    buildOrder,
+                    breakWrongEnabled,
+                    breakWrongStateEnabled,
+                    layerModeEnabled,
+                    targetLayerY
+                );
                 if (autoMoveEnabled) {
-                    autoMover.tick(mc, breakWrongEnabled, breakWrongStateEnabled);
+                    autoMover.tick(
+                        mc,
+                        breakWrongEnabled,
+                        breakWrongStateEnabled,
+                        layerModeEnabled,
+                        targetLayerY
+                    );
                 } else {
                     autoMover.stop(mc);
                 }
@@ -144,6 +216,13 @@ public class AutoLitematicaClient implements ClientModInitializer {
                 autoMover.stop(mc);
             }
         });
+    }
+
+    public static void advanceLayer(Minecraft mc) {
+        targetLayerY++;
+        if (mc.player != null) {
+            mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.5F, 1.5F);
+        }
     }
 
     public static boolean isEnabled() {
@@ -160,6 +239,14 @@ public class AutoLitematicaClient implements ClientModInitializer {
 
     public static boolean isAutoMoveEnabled() {
         return autoMoveEnabled;
+    }
+
+    public static boolean isLayerModeEnabled() {
+        return layerModeEnabled;
+    }
+
+    public static int getTargetLayerY() {
+        return targetLayerY;
     }
 
     public static BuildOrder getBuildOrder() {
