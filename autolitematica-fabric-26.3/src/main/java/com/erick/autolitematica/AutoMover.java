@@ -33,7 +33,13 @@ public final class AutoMover {
         }
     }
 
-    public void tick(Minecraft mc, boolean breakWrongBlockEnabled, boolean breakWrongStateEnabled) {
+    public void tick(
+        Minecraft mc,
+        boolean breakWrongBlockEnabled,
+        boolean breakWrongStateEnabled,
+        boolean layerModeEnabled,
+        int targetLayerY
+    ) {
         LocalPlayer player = mc.player;
         ClientLevel world = mc.level;
         if (player == null || world == null || mc.options == null) {
@@ -47,7 +53,11 @@ public final class AutoMover {
             return;
         }
 
-        BlockPos target = findNextTarget(player, world, schematicWorld, breakWrongBlockEnabled, breakWrongStateEnabled);
+        BlockPos target = findNextTarget(
+            player, world, schematicWorld,
+            breakWrongBlockEnabled, breakWrongStateEnabled,
+            layerModeEnabled, targetLayerY
+        );
         if (target == null) {
             stop(mc);
             return;
@@ -97,7 +107,9 @@ public final class AutoMover {
         ClientLevel world,
         WorldSchematic schematicWorld,
         boolean breakWrongBlockEnabled,
-        boolean breakWrongStateEnabled
+        boolean breakWrongStateEnabled,
+        boolean layerModeEnabled,
+        int targetLayerY
     ) {
         BlockPos origin = player.blockPosition();
         Vec3 eyePos = player.getEyePosition();
@@ -109,6 +121,10 @@ public final class AutoMover {
             for (int dy = -SEARCH_RADIUS_Y; dy <= SEARCH_RADIUS_Y; dy++) {
                 for (int dz = -SEARCH_RADIUS_XZ; dz <= SEARCH_RADIUS_XZ; dz++) {
                     BlockPos pos = origin.offset(dx, dy, dz);
+                    if (layerModeEnabled && pos.getY() != targetLayerY) {
+                        continue;
+                    }
+
                     BlockState desired = schematicWorld.getBlockState(pos);
                     if (desired.isAir()) {
                         continue;
