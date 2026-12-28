@@ -51,12 +51,17 @@ public final class PrinterHud {
         Font font = mc.font;
         int screenWidth = graphics.guiWidth();
 
-        // 1. Pill discreto de estado en la parte superior central
         if (enabled) {
+            String capaText = AutoLitematicaClient.isLayerModeEnabled()
+                ? " | Capa Y: " + AutoLitematicaClient.getTargetLayerY()
+                : "";
             String rojosText = AutoLitematicaClient.isBreakWrongEnabled() ? " | Rojos: ON" : "";
             String estadosText = AutoLitematicaClient.isBreakWrongStateEnabled() ? " | Estados: ON" : "";
             String moverText = AutoLitematicaClient.isAutoMoveEnabled() ? " | Auto-Mover: ON" : "";
-            String statusText = "AutoLitematica: ON  [" + AutoLitematicaClient.getBuildOrder().getLabel() + "]" + rojosText + estadosText + moverText;
+
+            String statusText = "AutoLitematica: ON  [" + AutoLitematicaClient.getBuildOrder().getLabel() + "]"
+                + capaText + rojosText + estadosText + moverText;
+
             int textWidth = font.width(statusText);
             int padX = 8;
             int boxW = textWidth + padX * 2;
@@ -69,7 +74,6 @@ public final class PrinterHud {
             graphics.text(font, statusText, x + padX, y + 4, 0xFFE6FFF5, true);
         }
 
-        // 2. Aviso de material faltante justo debajo (sin usar el chat)
         if (showMissing) {
             String alertText = "Falta material: " + missingMaterialName;
             int textWidth = font.width(alertText);
